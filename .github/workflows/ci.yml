@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  pull_request: {}
+  push:
+    branches: ["main"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "23.4.0"
+  PYTHON_VERSION: "3.10"
+
+jobs:
+  test_js:
+    name: Frontend JS unit test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect frontend directory
+        id: detect
+        run: |
+          set -e
+          CANDIDATES=(".","frontend","web","client","app")
+          FOUND=""
+          for d in "${CANDIDATES[@]}"; do
+            if [ -f "$d/package.json" ]; then
+              FOUND="$d"
+              break
+            fi
+          done
+          echo "FRONTEND_DIR=$FOUND" >> "$GITHUB_ENV"
+          if [ -n "$FOUND" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "path=$FOUND" >> "$GITHUB_OUTPUT"
+            echo "Detected frontend at: $FOUND"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No package.json found. Skipping JS job."
+          fi
+
+      - name: Setup Node.js
+        if: steps.detect.outputs.found == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          # cache: npm
+          # cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
+
+      - name: Install dependencies
+        if: steps.detect.outputs.found == 'true'
+        working-directory: ${{ env.FRONTEND_DIR }}
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run unit tests (JS)
+        if: steps.detect.outputs.found == 'true'
+        working-directory: ${{ env.FRONTEND_DIR }}
+        run: |
+          if npm run | grep -qE ' test '; then
+            npm test
+          elif npx --yes vitest --version >/dev/null 2>&1; then
+            npx vitest run
+          elif npx --yes jest --version >/dev/null 2>&1; then
+            npx jest
+          else
+            echo "No JS test script or runner detected. Skipping JS tests."
+          fi
+
+  test_py:
+    name: Python unit test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          fi
+          if [ -f requirements-dev.txt ]; then
+            pip install -r requirements-dev.txt
+          fi
+          pip install pytest httpx fastapi dotenv
+        
+      - name: Run unit tests (Python)
+        shell: bash
+        run: |
+          ( [ -f pytest.ini ] || [ -f pyproject.toml ] || [ -f tox.ini ] ) \
+            && pytest -q \
+            || ( pytest -q || python -m unittest discover -s tests )

@@ -1,0 +1,66 @@
+stages:
+  - compile
+  - test
+
+variables:
+  NODE_VERSION: "23.4.0"
+  PYTHON_VERSION: "3.10"
+
+# job 1: FrontEnd JS unit test
+test_js:
+  stage: test
+  image: node:${NODE_VERSION}
+  before_script:
+    - echo "Prepare Node.js environment"
+    - npm install -g npm@latest
+  script:
+    - cd FrontEnd/Electron
+    - npm install
+    - echo "==> Run test (check entry file)"
+    - npm run test
+    - echo "==> Run unit tests (js)"
+    - npm run unit-test
+  # rules:
+  #   - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  #     when: always
+  #   - if: $CI_COMMIT_BRANCH == "main"
+  #     when: always
+
+# job 2: Compile Python requirements
+compile_requirements:
+  stage: compile
+  image: python:${PYTHON_VERSION}
+  before_script:
+    - echo "Installing pip-tools..."
+    - pip install --upgrade pip
+    - pip install pip-tools
+  script:
+    - echo "Compiling requirements.txt..."
+    - pip-compile requirements.in
+  artifacts:
+    paths:
+      - requirements.txt
+    expire_in: 1 day
+  # rules:
+  #   - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  #     when: always
+  #   - if: $CI_COMMIT_BRANCH == "main"
+  #     when: always
+
+
+# job 3: BackEnd Python unit test
+test_python:
+  stage: test
+  image: python:${PYTHON_VERSION}
+  before_script:
+    - echo "Prepare Python environment"
+    - pip install --upgrade pip
+    - pip install -r requirements.txt
+  script:
+    - echo "==> Run unit tests (python)"
+    - python3 -m unittest discover -s tests
+  # rules:
+  #   - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  #     when: always
+  #   - if: $CI_COMMIT_BRANCH == "main"
+  #     when: always
